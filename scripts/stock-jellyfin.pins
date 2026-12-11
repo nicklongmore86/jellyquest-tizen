@@ -24,6 +24,20 @@ TIZEN_PROFILE=dev
 # An in-place update must be signed by the same author certificate.
 EXPECTED_AUTHOR_SHA256=57:A4:8D:46:86:B3:1A:8C:87:CE:94:A8:7A:F6:D8:DA:01:3F:C1:6B:20:B2:AA:26:53:0F:23:E0:1E:6E:72:CD
 
+# Self-signed roots inside TIZEN_IMAGE that the embedded signature chains must
+# reach (no partial chains). Author: CN=developer -> Samsung Author CA Class ->
+# Tizen Developers Root Class. Distributor: Tizen Public Distributor Signer ->
+# Tizen Public Distributor CA -> Tizen Public Distributor Root CA.
+AUTHOR_ROOT_PATH=/tizen-studio/tools/certificate-generator/default-root-certs/developer/Tizen_Developers_Root_Class.pem
+AUTHOR_ROOT_SHA256=B0:27:B9:CC:BF:56:A3:29:20:F2:1C:F9:88:6E:D8:3F:0B:A0:38:9E:E3:23:B9:02:71:F0:C7:60:53:B9:56:15
+DISTRIBUTOR_ROOT_PATH=/tizen-studio/tools/certificate-generator/default-root-certs/public/tizen-distributor-root-ca-public.pem
+DISTRIBUTOR_ROOT_SHA256=C7:EE:4F:5E:EB:D1:C3:FD:BB:CE:CE:30:1D:54:EF:BB:40:93:A4:DD:87:4E:B1:A1:27:B0:87:BE:F1:9E:68:B6
+
+# SHA-256 of config.xml as shipped by JELLYFIN_TIZEN_COMMIT, which is
+# byte-identical to the config.xml of the stock build already installed on the
+# TVs. Checked on every run, so no private reference WGT is needed.
+EXPECTED_CONFIG_SHA256=05f12287ddf633f2a81e88b4909c55b019b4b8f3bc56eea7358b60dd07593237
+
 # Stock identity that must not change.
 EXPECTED_APP_ID=AprZAARz4r.Jellyfin
 EXPECTED_PACKAGE=AprZAARz4r

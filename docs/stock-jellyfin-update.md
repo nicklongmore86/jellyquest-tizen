@@ -10,22 +10,21 @@ be committed. Neither must any `.p12` file or certificate password.
 
 ## Why
 
-On the Living Room TV (Samsung 2020 TU7000, Tizen 5.5), the stock Jellyfin
-app ignores the remote's **Pause** key (`KEY_PAUSE`, keyCode 19), while Play
+On Samsung TVs running a Web 12 build of the stock Jellyfin app, the app
+ignores the remote's **Pause** key (`KEY_PAUSE`, keyCode 19), while Play
 and Play/Pause work. This is jellyfin-web issue
 [#8484](https://github.com/jellyfin/jellyfin-web/issues/8484): Web 12
 dropped `19: 'Pause'` from `KeyNames` in `src/scripts/keyboardNavigation.js`.
 PR [#8859](https://github.com/jellyfin/jellyfin-web/pull/8859) restores it.
 It was merged into `release-12.z` on 2026-12-03 as
 `2c11038f061ec35524fd1df6c756e3c837b83eda`, and it is **not** in tag `v12.4`.
-The server runs Jellyfin 12.4.0, so the app needs a 12.x web build that
-includes that commit.
+A Jellyfin 12.x server needs a 12.x web build in the app, so the app needs a
+build that includes that commit.
 
 > **Check which build the TV runs before updating.**
-> `artifacts/Jellyfin-Farmhouse.wgt` bundles jellyfin-web **10.11.11**, which
-> still has the `19: 'Pause'` mapping (the regression is Web 12 only). If the
-> TV runs that build, the bug has a different cause and this update may not
-> fix it. To see the web version the TV reports, open the server's
+> Stock builds made with jellyfin-web **10.11.x** still have the
+> `19: 'Pause'` mapping (the regression is Web 12 only). If the TV runs such a
+> build, the bug has a different cause and this update may not fix it. To see the web version the TV reports, open the server's
 > Dashboard → Devices (or Activity) and look at the version of the
 > "Jellyfin for Samsung Smart TV" client.
 
@@ -44,11 +43,14 @@ All inputs are in [`scripts/stock-jellyfin.pins`](../scripts/stock-jellyfin.pins
 
 The app identity comes unchanged from upstream `config.xml`:
 `AprZAARz4r.Jellyfin`, package `AprZAARz4r`, version `0.1.0`. The verifier
-requires `config.xml` to be byte-identical to the one in
-`Jellyfin-Farmhouse.wgt`.
+always requires `config.xml` to have the pinned SHA-256
+(`EXPECTED_CONFIG_SHA256`), which is the upstream file byte for byte. With
+`REFERENCE_WGT` set to the stock `.wgt` currently installed on the TV, it
+also compares `config.xml` and the file lists directly.
 
-Besides `www/`, the only packaged-file difference from `Jellyfin-Farmhouse.wgt`
-is that the new build leaves out `gulpfile.babel.js`. That follows upstream's
+Compared with a previous stock build packaged from the full source tree, the
+only expected packaged-file difference outside `www/` is that the new build
+leaves out `gulpfile.babel.js`. That follows upstream's
 `tizen build-web` excludes. The file is a build script that the app never
 loads, so its absence does not affect an in-place update.
 
@@ -68,7 +70,7 @@ image, so the script never handles, prints or stores a password, and no
 `.p12` leaves the image.
 
 The distributor signature (`signature1.xml`) uses the SDK's Tizen Public
-Distributor test certificate, the same one as in `Jellyfin-Farmhouse.wgt`.
+Distributor test certificate, the one the SDK uses for every developer build.
 
 Tizen accepts an update only if it is signed by the same author certificate as
 the installed package. Whether a TV accepts an update signed with this
@@ -84,8 +86,10 @@ on the host. Node and Tizen tooling run in `--rm` containers.
 scripts/build-stock-jellyfin.sh            # -> artifacts/Jellyfin-PauseFix.wgt
 ```
 
-The script works in a temporary directory, which it removes on exit (set
-`WORK_DIR=… KEEP_WORK=1` to keep it). It runs these steps:
+The script builds in a fresh `mktemp -d` subdirectory of `WORK_DIR` (default
+`$TMPDIR` or `/tmp`) and removes only that subdirectory on exit; set
+`KEEP_WORK=1` to keep it. Pass `REFERENCE_WGT=…` to have the final
+verification compare against the installed build. It runs these steps:
 
 1. Fetches both repos at their pinned commits and checks the source has the fix.
 2. Builds jellyfin-web with `npm ci && npm run build:production`
@@ -108,20 +112,29 @@ SHA-256 of the file you actually install.
 
 ```sh
 scripts/verify-stock-jellyfin.sh artifacts/Jellyfin-PauseFix.wgt
+# optional, compare with the stock .wgt currently installed on the TV:
+REFERENCE_WGT=/path/to/installed-stock.wgt \
+    scripts/verify-stock-jellyfin.sh artifacts/Jellyfin-PauseFix.wgt
 ```
+
+`REFERENCE_WGT` has no default. If it is set but the file is missing or
+unreadable, the verifier fails instead of skipping the comparison.
 
 The verifier runs offline, apart from pulling images and the `xmlsec1` apt
 package. It checks:
 
-- the `config.xml` identity, and that `config.xml` matches
-  `artifacts/Jellyfin-Farmhouse.wgt` (override with `REFERENCE_WGT=…`), and
-  the file-list differences outside `www/`;
+- the `config.xml` identity and its pinned SHA-256, and, with
+  `REFERENCE_WGT`, that `config.xml` matches the reference and the
+  file-list differences outside `www/`;
 - the `19:"Pause"` `KeyNames` entry in the bundle (printed), anchored as in
   the build step;
 - the author leaf SHA-256 against the pin;
-- that both certificate chains lead to the SDK's Tizen Developers CA and
-  Tizen Public Distributor CA, checked at issue time because the author
-  certificate is expired;
+- that both certificate chains reach the pinned self-signed roots in the
+  Tizen image: `Tizen Developers Root Class` for the author (via the
+  embedded `Samsung Author CA Class`) and `Tizen Public Distributor Root CA`
+  for the distributor. Embedded intermediates are untrusted, the roots are
+  pinned by fingerprint, and the check runs at the leaf's issue time because
+  the certificates have since expired;
 - that both signatures cover every packaged file;
 - that `xmlsec1 --verify` accepts `author-signature.xml` and `signature1.xml`.
 
@@ -160,8 +173,8 @@ refuses the update for that reason, or because of the author signature,
 stop: do not uninstall to work around it.
 
 Afterwards, check that the app opens without asking for the server or login,
-then test the Pause key during playback (send `KEY_PAUSE` from Homebridge and
-watch the screen, because a successful send does not prove the app acted).
+then test the Pause key during playback (press Pause on the remote, or send `KEY_PAUSE`
+from whatever network remote you use, and watch the screen, because a successful send does not prove the app acted).
 
-**Rollback:** update in place the same way with the previous `.wgt`
-(`Jellyfin-Farmhouse.wgt`). It has the same identity and author certificate.
+**Rollback:** update in place the same way with the previously installed
+stock `.wgt`. It has the same identity and author certificate.

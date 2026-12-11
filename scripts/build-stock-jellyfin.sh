@@ -6,10 +6,12 @@
 # Usage: scripts/build-stock-jellyfin.sh [output.wgt]
 #   default output: artifacts/Jellyfin-PauseFix.wgt (gitignored)
 # Environment:
-#   WORK_DIR      build directory (default: a temp dir, removed on exit)
-#   KEEP_WORK=1   keep WORK_DIR after the build
-#   REFERENCE_WGT installed-identity reference for the config.xml check
-#                 (default: artifacts/Jellyfin-Farmhouse.wgt, skipped if absent)
+#   WORK_DIR      parent directory for the build (default: $TMPDIR or /tmp).
+#                 The build always runs in a fresh mktemp subdirectory of it,
+#                 and only that subdirectory is removed on exit.
+#   KEEP_WORK=1   keep the build subdirectory after the build
+#   REFERENCE_WGT optional: the stock WGT currently installed on the TV,
+#                 passed to the verifier (see scripts/verify-stock-jellyfin.sh)
 #
 # Signing uses the 'dev' profile that is already configured inside the pinned
 # Tizen image (vitalets sample author.p12 + SDK distributor cert). No password
@@ -24,16 +26,16 @@ output="${1:-${repo_root}/artifacts/Jellyfin-PauseFix.wgt}"
 mkdir -p "$(dirname "${output}")"
 output="$(cd "$(dirname "${output}")" && pwd)/$(basename "${output}")"
 
-if [[ -n "${WORK_DIR:-}" ]]; then
-    work="${WORK_DIR}"
-    mkdir -p "${work}"
-else
-    work="$(mktemp -d)"
-fi
+work_parent="${WORK_DIR:-${TMPDIR:-/tmp}}"
+mkdir -p "${work_parent}"
+# Owned scratch dir: never the caller's WORK_DIR itself.
+work="$(mktemp -d "${work_parent%/}/stock-jellyfin-build.XXXXXX")"
 cleanup() {
     if [[ "${KEEP_WORK:-0}" != 1 ]]; then
         # Containers write as the calling user, so a plain rm suffices.
         rm -rf "${work}"
+    else
+        echo "Kept build directory: ${work}" >&2
     fi
 }
 trap cleanup EXIT
@@ -84,12 +86,15 @@ log "Checking the built bundle for the keycode 19 'Pause' mapping"
 # Anchor on the arrow keys: the KeyboardEvent.key polyfill tables also map
 # 19 to "Pause" (continuing 32:"Space",33:"PageUp") with or without the fix.
 keynames_re='13:"Enter",19:"Pause",27:"Escape",(32:"Space",)?37:"ArrowLeft"'
-hits="$(grep -lE "${keynames_re}" "${work}"/jellyfin-tizen/www/*.js || true)"
-[[ -n "${hits}" ]] || {
+hits=()
+while IFS= read -r f; do
+    hits+=("${f}")
+done < <(grep -lE "${keynames_re}" "${work}"/jellyfin-tizen/www/*.js || true)
+(( ${#hits[@]} > 0 )) || {
     echo "Built www/ does not contain the 19:\"Pause\" KeyNames entry" >&2
     exit 1
 }
-for f in ${hits}; do
+for f in "${hits[@]}"; do
     echo "${f#"${work}/"}:"
     grep -oE ".{0,40}${keynames_re}.{0,40}" "${f}" | head -1
 done
@@ -111,7 +116,7 @@ built="$(ls "${work}"/jellyfin-tizen/out/*.wgt)"
 cp "${built}" "${output}"
 
 log "Verifying ${output}"
-REFERENCE_WGT="${REFERENCE_WGT:-${repo_root}/artifacts/Jellyfin-Farmhouse.wgt}" \
+REFERENCE_WGT="${REFERENCE_WGT:-}" \
     "${repo_root}/scripts/verify-stock-jellyfin.sh" "${output}"
 
 log "Done"

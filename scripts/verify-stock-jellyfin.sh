@@ -4,17 +4,19 @@
 #
 # Usage: scripts/verify-stock-jellyfin.sh <app.wgt>
 # Environment:
-#   REFERENCE_WGT  WGT whose config.xml must match byte for byte
-#                  (default: artifacts/Jellyfin-Farmhouse.wgt, skipped if absent)
+#   REFERENCE_WGT  optional: the stock WGT currently installed on the TV. If
+#                  set, its config.xml must match byte for byte and the file
+#                  lists are compared. If set but unreadable, the run fails.
 #
 # Checks:
 #   1. config.xml id/package/version are the stock identity
-#   2. config.xml is identical to REFERENCE_WGT's config.xml
+#   2. config.xml SHA-256 is EXPECTED_CONFIG_SHA256 (always), and config.xml
+#      is identical to REFERENCE_WGT's (when REFERENCE_WGT is set)
 #   3. the bundle contains the keycode 19 'Pause' KeyNames entry
 #   4. the author leaf certificate SHA-256 is EXPECTED_AUTHOR_SHA256
 #   5. author-signature.xml and signature1.xml validate (xmlsec1), every
-#      packaged file is covered by both, and both certificate chains lead to
-#      the Tizen SDK developer/distributor CAs shipped in TIZEN_IMAGE
+#      packaged file is covered by both, and both certificate chains reach
+#      the pinned self-signed SDK roots in TIZEN_IMAGE
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,11 +24,11 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${repo_root}/scripts/stock-jellyfin.pins"
 
 wgt="$(cd "$(dirname "${1:?WGT path is required}")" && pwd)/$(basename "$1")"
-reference="${REFERENCE_WGT:-${repo_root}/artifacts/Jellyfin-Farmhouse.wgt}"
+reference="${REFERENCE_WGT:-}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
-mkdir "${tmp}/app" "${tmp}/certs"
+mkdir "${tmp}/app" "${tmp}/certs" "${tmp}/trust"
 unzip -q "${wgt}" -d "${tmp}/app"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -42,8 +44,13 @@ version="$(sed -n 's/.*<widget [^>]*version="\([^"]*\)".*/\1/p' "${config}")"
 [[ "${version}" == "${EXPECTED_VERSION}" ]] || fail "version ${version} != ${EXPECTED_VERSION}"
 pass "identity id=${app_id} package=${package} version=${version}"
 
-# 2. config.xml against the reference build.
-if [[ -f "${reference}" ]]; then
+# 2. config.xml against the pinned hash, and against the reference build if given.
+config_sha="$(sha256sum "${config}" | cut -d' ' -f1)"
+[[ "${config_sha}" == "${EXPECTED_CONFIG_SHA256}" ]] \
+    || fail "config.xml SHA-256 ${config_sha} != ${EXPECTED_CONFIG_SHA256}"
+pass "config.xml SHA-256 ${config_sha} (pinned)"
+if [[ -n "${reference}" ]]; then
+    [[ -f "${reference}" && -r "${reference}" ]] || fail "REFERENCE_WGT ${reference} is not a readable file"
     unzip -p "${reference}" config.xml > "${tmp}/reference-config.xml"
     diff -u "${tmp}/reference-config.xml" "${config}" || fail "config.xml differs from ${reference}"
     pass "config.xml identical to $(basename "${reference}")"
@@ -54,7 +61,7 @@ if [[ -f "${reference}" ]]; then
     grep -vE '^[<>] www/' "${tmp}/filelist.diff" | grep -E '^[<>]' || echo "      (none outside www/)"
     echo "      www/ entries: $(unzip -Z1 "${reference}" | grep -c '^www/.*[^/]$') -> $(unzip -Z1 "${wgt}" | grep -c '^www/.*[^/]$')"
 else
-    echo "SKIP: reference WGT ${reference} not found; config.xml comparison skipped"
+    echo "INFO: REFERENCE_WGT not set; config.xml checked against the pinned SHA-256 only"
 fi
 
 # 3. The Pause fix is in the shipped JavaScript. Match the keyboardNavigation
@@ -95,30 +102,31 @@ dist_fp="$(openssl x509 -in "${tmp}/certs/distributor-1.pem" -noout -fingerprint
 openssl x509 -in "${tmp}/certs/distributor-1.pem" -noout -subject -issuer | sed 's/^/      /'
 echo "INFO: distributor leaf SHA-256 ${dist_fp}"
 
-# 5a. Chains to the SDK CAs. The sample author cert expired in 2021, so check
-# at its own issue time rather than now (the TV's acceptance is a separate,
-# untested question; see docs/stock-jellyfin-update.md).
-docker run --rm --entrypoint cat "${TIZEN_IMAGE}" \
-    /tizen-studio/tools/certificate-generator/certificates/developer/tizen-developer-ca.cer \
-    > "${tmp}/certs/developer-ca.cer"
-docker run --rm --entrypoint cat "${TIZEN_IMAGE}" \
-    /tizen-studio/tools/certificate-generator/certificates/distributor/tizen-distributor-ca.cer \
-    > "${tmp}/certs/distributor-ca.cer"
+# 5a. Chains to the pinned self-signed SDK roots. The embedded intermediates
+# are passed as untrusted, so only the root from TIZEN_IMAGE (itself pinned by
+# fingerprint) is a trust anchor. The sample author cert expired in 2021, so
+# check at its own issue time rather than now (the TV's acceptance is a
+# separate, untested question; see docs/stock-jellyfin-update.md).
 chain_check() {
-    local label="$1" prefix="$2" ca="$3" leaf at
+    local label="$1" prefix="$2" root_path="$3" root_sha="$4" leaf at root_fp root
     leaf="${prefix}-1.pem"
+    root="${tmp}/trust/${label}-root.pem"
+    docker run --rm --entrypoint cat "${TIZEN_IMAGE}" "${root_path}" > "${root}"
+    root_fp="$(openssl x509 -in "${root}" -noout -fingerprint -sha256 | cut -d= -f2)"
+    [[ "${root_fp}" == "${root_sha}" ]] || fail "${label} root ${root_fp} != ${root_sha}"
+    : > "${tmp}/trust/${label}-untrusted.pem"
+    for c in "${prefix}"-*.pem; do
+        [[ "${c}" == "${leaf}" ]] || cat "${c}" >> "${tmp}/trust/${label}-untrusted.pem"
+    done
     at="$(date -d "$(openssl x509 -in "${leaf}" -noout -startdate | cut -d= -f2)" +%s)"
     at=$((at + 86400))
-    cat "${ca}" > "${tmp}/certs/trust.pem"
-    for c in "${prefix}"-*.pem; do
-        [[ "${c}" == "${leaf}" ]] || cat "${c}" >> "${tmp}/certs/trust.pem"
-    done
-    openssl verify -attime "${at}" -partial_chain -CAfile "${tmp}/certs/trust.pem" "${leaf}" >/dev/null \
-        || fail "${label} certificate chain does not verify against $(basename "${ca}")"
-    pass "${label} chain verifies to $(openssl x509 -in "${ca}" -noout -subject | sed 's/^subject=//')"
+    openssl verify -attime "${at}" -CAfile "${root}" \
+        -untrusted "${tmp}/trust/${label}-untrusted.pem" "${leaf}" >/dev/null \
+        || fail "${label} certificate chain does not verify to $(basename "${root_path}")"
+    pass "${label} chain verifies to $(openssl x509 -in "${root}" -noout -subject | sed 's/^subject=//') (${root_fp})"
 }
-chain_check author "${tmp}/certs/author" "${tmp}/certs/developer-ca.cer"
-chain_check distributor "${tmp}/certs/distributor" "${tmp}/certs/distributor-ca.cer"
+chain_check author "${tmp}/certs/author" "${AUTHOR_ROOT_PATH}" "${AUTHOR_ROOT_SHA256}"
+chain_check distributor "${tmp}/certs/distributor" "${DISTRIBUTOR_ROOT_PATH}" "${DISTRIBUTOR_ROOT_SHA256}"
 
 # 5b. Every packaged file is referenced by both signatures.
 (cd "${tmp}/app" && find . -type f ! -name 'author-signature.xml' ! -name 'signature*.xml' | sed 's|^\./||' | sort) \
