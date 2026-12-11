@@ -91,8 +91,10 @@ The script works in a temporary directory, which it removes on exit (set
 2. Builds jellyfin-web with `npm ci && npm run build:production`
    (`USE_SYSTEM_FONTS=1`) in the Node image.
 3. Builds jellyfin-tizen with `JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci`.
-4. Greps the built `www/*.js` for `13:"Enter",19:"Pause",27:"Escape"` and
-   prints the snippet.
+4. Greps the built `www/*.js` for the `KeyNames` literal
+   `13:"Enter",19:"Pause",27:"Escape",…37:"ArrowLeft"` and prints the snippet.
+   It anchors on the arrow keys because the `KeyboardEvent.key` polyfill
+   tables also map 19 to `"Pause"` whether or not the fix is present.
 5. Runs upstream's `tizen build-web -e ".*" -e gulpfile.babel.js -e README.md
    -e "node_modules/*" -e "package*.json" -e "yarn.lock"`, then
    `tizen package -t wgt -s dev`.
@@ -114,7 +116,8 @@ package. It checks:
 - the `config.xml` identity, and that `config.xml` matches
   `artifacts/Jellyfin-Farmhouse.wgt` (override with `REFERENCE_WGT=…`), and
   the file-list differences outside `www/`;
-- `19:"Pause"` in the bundle;
+- the `19:"Pause"` `KeyNames` entry in the bundle (printed), anchored as in
+  the build step;
 - the author leaf SHA-256 against the pin;
 - that both certificate chains lead to the SDK's Tizen Developers CA and
   Tizen Public Distributor CA, checked at issue time because the author

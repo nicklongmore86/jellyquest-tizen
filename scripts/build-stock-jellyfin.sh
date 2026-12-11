@@ -80,15 +80,18 @@ log "Building jellyfin-tizen against jellyfin-web/dist"
 node_run jellyfin-tizen 'JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit --no-fund'
 
 log "Checking the built bundle for the keycode 19 'Pause' mapping"
-# Minified form is e.g. {13:"Enter",19:"Pause",27:"Escape",...}
-hits="$(grep -lE '13:"Enter",19:"Pause",27:"Escape"' "${work}"/jellyfin-tizen/www/*.js || true)"
+# Minified KeyNames is e.g. {13:"Enter",19:"Pause",27:"Escape",37:"ArrowLeft",...}.
+# Anchor on the arrow keys: the KeyboardEvent.key polyfill tables also map
+# 19 to "Pause" (continuing 32:"Space",33:"PageUp") with or without the fix.
+keynames_re='13:"Enter",19:"Pause",27:"Escape",(32:"Space",)?37:"ArrowLeft"'
+hits="$(grep -lE "${keynames_re}" "${work}"/jellyfin-tizen/www/*.js || true)"
 [[ -n "${hits}" ]] || {
     echo "Built www/ does not contain the 19:\"Pause\" KeyNames entry" >&2
     exit 1
 }
 for f in ${hits}; do
     echo "${f#"${work}/"}:"
-    grep -oE '.{0,40}13:"Enter",19:"Pause",27:"Escape".{0,60}' "${f}" | head -1
+    grep -oE ".{0,40}${keynames_re}.{0,40}" "${f}" | head -1
 done
 
 log "Packaging and signing with profile '${TIZEN_PROFILE}' in ${TIZEN_IMAGE}"

@@ -57,9 +57,13 @@ else
     echo "SKIP: reference WGT ${reference} not found; config.xml comparison skipped"
 fi
 
-# 3. The Pause fix is in the shipped JavaScript.
-grep -lqE '13:"Enter",19:"Pause",27:"Escape"' "${tmp}"/app/www/*.js \
+# 3. The Pause fix is in the shipped JavaScript. Match the keyboardNavigation
+# KeyNames literal (followed by the arrow keys), not the KeyboardEvent.key
+# polyfill tables, which also map 19 to "Pause" (they continue 33:"PageUp").
+keynames_re='13:"Enter",19:"Pause",27:"Escape",(32:"Space",)?37:"ArrowLeft"'
+grep -qE "${keynames_re}" "${tmp}"/app/www/*.js \
     || fail "no 19:\"Pause\" KeyNames entry in www/*.js"
+grep -oE ".{0,40}${keynames_re}" "${tmp}"/app/www/*.js | sed "s|^${tmp}/app/|      |"
 pass "bundle contains KeyNames 19:\"Pause\""
 
 # Certificates from the signatures: the first X509Certificate is the leaf.
