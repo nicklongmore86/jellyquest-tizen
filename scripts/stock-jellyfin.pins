@@ -1,0 +1,30 @@
+# Pinned inputs for scripts/build-stock-jellyfin.sh (sourced by bash).
+# See docs/stock-jellyfin-update.md before changing any of these.
+
+# Upstream jellyfin/jellyfin-tizen master, 2025-10-24 (Merge PR #370).
+# Its config.xml carries the stock identity: AprZAARz4r.Jellyfin / AprZAARz4r / 0.1.0.
+JELLYFIN_TIZEN_REPO=https://github.com/jellyfin/jellyfin-tizen.git
+JELLYFIN_TIZEN_COMMIT=31408c121e34e73c9f50c4e201c05e95140675df
+
+# jellyfin/jellyfin-web release-12.z, 2026-12-03: merge of PR #8859
+# "Fix remote Pause key on LG and Samsung TVs" (restores KeyNames 19: 'Pause',
+# jellyfin-web issue #8484). package.json version 12.4.0. Not in tag v12.4.
+JELLYFIN_WEB_REPO=https://github.com/jellyfin/jellyfin-web.git
+JELLYFIN_WEB_COMMIT=2c11038f061ec35524fd1df6c756e3c837b83eda
+
+# Node 24 (jellyfin-web 12.x requires node >= 24, npm >= 11).
+NODE_IMAGE=node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+
+# Tizen CLI 2.5.25 with the vitalets sample author.p12 and the active 'dev'
+# signing profile. Image tag :latest resolved on 2026-12-11.
+TIZEN_IMAGE=ghcr.io/georift/install-jellyfin-tizen@sha256:d872a8b7fdb8f9c52e8181a76d3f320fda585c0e059d65d800d2aadad27f0a66
+TIZEN_PROFILE=dev
+
+# Author leaf certificate the installed stock app was signed with (CN=developer).
+# An in-place update must be signed by the same author certificate.
+EXPECTED_AUTHOR_SHA256=57:A4:8D:46:86:B3:1A:8C:87:CE:94:A8:7A:F6:D8:DA:01:3F:C1:6B:20:B2:AA:26:53:0F:23:E0:1E:6E:72:CD
+
+# Stock identity that must not change.
+EXPECTED_APP_ID=AprZAARz4r.Jellyfin
+EXPECTED_PACKAGE=AprZAARz4r
+EXPECTED_VERSION=0.1.0
